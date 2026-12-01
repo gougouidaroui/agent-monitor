@@ -1,0 +1,14 @@
+# Project-local tool state (caches, container storage, etc.)
+/.local/
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+*.egg-info/
+agent/data/
+
+# Editors
+.idea/
+.vscode/

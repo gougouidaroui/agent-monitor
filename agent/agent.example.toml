@@ -1,0 +1,15 @@
+# Example agent config. Copy to agent.toml and adjust.
+server_url = "http://127.0.0.1:8000"
+enrollment_token = ""            # from: php artisan lanmon:enrollment-token
+data_dir = "data"                # relative to this file
+sample_interval = 10
+default_interval = 30
+
+# TLS (production): verify the server against the private CA; agent requests/renews its client cert automatically
+ca_file = ""                     # e.g. "ca.crt"
+request_cert = "auto"            # auto | always | never
+cert_renew_days = 30
+client_cert = ""
+client_key = ""
+
+log_level = "INFO"

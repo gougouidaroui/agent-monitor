@@ -1,0 +1,16 @@
+#!/usr/bin/env bash
+# Build an isolated agent wheel + packaging bundle inside ./.local/dist (never writes outside the project).
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+
+OUT="$PROJECT_ROOT/.local/dist"
+rm -rf "$OUT" && mkdir -p "$OUT/linux" "$OUT/windows"
+
+(cd "$PROJECT_ROOT/agent" && uv build --offline --wheel --out-dir "$OUT" >/dev/null)
+cp "$PROJECT_ROOT/agent/packaging/linux/"* "$OUT/linux/"
+cp "$PROJECT_ROOT/agent/packaging/windows/"* "$OUT/windows/"
+if [ -f "$PROJECT_ROOT/server/storage/app/private/ca/ca.crt" ]; then
+  cp "$PROJECT_ROOT/server/storage/app/private/ca/ca.crt" "$OUT/ca.crt"
+fi
+
+ls -lh "$OUT"

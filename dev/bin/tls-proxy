@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+# Project-local nginx TLS/mTLS reverse proxy. State, logs, and config live under ./.local/nginx.
+# Usage: dev/bin/tls-proxy {start|stop|status}
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+
+NGINX_DIR="$PROJECT_ROOT/.local/nginx"
+CA_DIR="${LANMON_CA_DIR:-$PROJECT_ROOT/server/storage/app/private/ca}"
+PORT="${TLS_PORT:-18443}"
+UPSTREAM="${UPSTREAM:-127.0.0.1:18080}"
+
+render_conf() {
+  mkdir -p "$NGINX_DIR/tmp/body" "$NGINX_DIR/tmp/proxy" "$NGINX_DIR/tmp/fastcgi" "$NGINX_DIR/tmp/uwsgi" "$NGINX_DIR/tmp/scgi"
+  sed \
+    -e "s|__NGINX_DIR__|$NGINX_DIR|g" \
+    -e "s|__CA_DIR__|$CA_DIR|g" \
+    -e "s|__LISTEN_ADDR__|127.0.0.1:${PORT} ssl|g" \
+    -e "s|__UPSTREAM__|$UPSTREAM|g" \
+    "$PROJECT_ROOT/dev/nginx.conf.template" > "$NGINX_DIR/nginx.conf"
+}
+
+case "${1:-status}" in
+  start)
+    if [ ! -f "$CA_DIR/server.crt" ] || [ ! -f "$CA_DIR/ca.crt" ]; then
+      echo "CA not initialized in $CA_DIR (run: cd server && php artisan lanmon:ca init)" >&2
+      exit 1
+    fi
+    render_conf
+    if [ -f "$NGINX_DIR/nginx.pid" ] && kill -0 "$(cat "$NGINX_DIR/nginx.pid")" 2>/dev/null; then
+      echo "tls-proxy already running (pid $(cat "$NGINX_DIR/nginx.pid"))"
+      exit 0
+    fi
+    nginx -p "$NGINX_DIR" -c "$NGINX_DIR/nginx.conf" -e "$NGINX_DIR/error.log"
+    echo "tls-proxy listening on https://127.0.0.1:${PORT} -> http://${UPSTREAM}"
+    ;;
+  stop)
+    if [ -f "$NGINX_DIR/nginx.pid" ]; then
+      nginx -p "$NGINX_DIR" -c "$NGINX_DIR/nginx.conf" -e "$NGINX_DIR/error.log" -s quit || true
+      rm -f "$NGINX_DIR/nginx.pid"
+    fi
+    ;;
+  status)
+    if [ -f "$NGINX_DIR/nginx.pid" ] && kill -0 "$(cat "$NGINX_DIR/nginx.pid")" 2>/dev/null; then
+      echo "running (pid $(cat "$NGINX_DIR/nginx.pid")) on https://127.0.0.1:${PORT}"
+    else
+      echo "stopped"
+    fi
+    ;;
+  *) echo "usage: $0 {start|stop|status}"; exit 2 ;;
+esac

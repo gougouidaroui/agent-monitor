@@ -1,0 +1,43 @@
+#!/usr/bin/env bash
+# Project-local MySQL in podman. Storage, volumes and runtime all live under ./.local/containers.
+# Usage: dev/bin/db {start|stop|status|shell|logs|destroy}
+set -euo pipefail
+source "$(dirname "${BASH_SOURCE[0]}")/../env.sh"
+
+NAME=lanmon-mysql
+IMAGE=docker.io/library/mysql:8.4
+PORT="${DB_PORT:-33061}"
+DATA="$PROJECT_ROOT/.local/mysql-data"
+
+case "${1:-status}" in
+  start)
+    mkdir -p "$DATA"
+    if podman container exists "$NAME"; then
+      podman start "$NAME" >/dev/null
+    else
+      podman run -d --name "$NAME" \
+        -p "127.0.0.1:${PORT}:3306" \
+        -v "$DATA:/var/lib/mysql:Z" \
+        -v "$PROJECT_ROOT/dev/mysql-init:/docker-entrypoint-initdb.d:ro,Z" \
+        -e MYSQL_ROOT_PASSWORD=root \
+        -e MYSQL_DATABASE=lanmon \
+        -e MYSQL_USER=lanmon \
+        -e MYSQL_PASSWORD=lanmon \
+        "$IMAGE" >/dev/null
+    fi
+    printf 'waiting for mysql'
+    for _ in $(seq 1 60); do
+      if podman exec "$NAME" mysql -ulanmon -planmon -h127.0.0.1 -e 'SELECT 1' lanmon >/dev/null 2>&1; then
+        echo " ready on 127.0.0.1:${PORT}"; exit 0
+      fi
+      printf '.'; sleep 2
+    done
+    echo " timed out"; podman logs --tail 30 "$NAME"; exit 1
+    ;;
+  stop)    podman stop "$NAME" ;;
+  status)  podman ps -a --filter "name=$NAME" ;;
+  shell)   podman exec -it "$NAME" mysql -ulanmon -planmon lanmon ;;
+  logs)    podman logs --tail 50 "$NAME" ;;
+  destroy) podman rm -f "$NAME" || true; podman unshare rm -rf "$DATA" ;;
+  *) echo "usage: $0 {start|stop|status|shell|logs|destroy}"; exit 2 ;;
+esac

@@ -1,0 +1,30 @@
+[Unit]
+Description=LanMon Supervision Agent
+Documentation=https://github.com/lanmon
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=lanmon
+Group=lanmon
+ExecStart=/opt/lanmon-agent/venv/bin/lanmon-agent --config /etc/lanmon-agent/agent.toml run
+Restart=always
+RestartSec=5
+StartLimitIntervalSec=0
+TimeoutStopSec=15
+KillSignal=SIGTERM
+
+# Hardening (keep /proc visible so list_processes works)
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+ReadWritePaths=/var/lib/lanmon-agent
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictRealtime=yes
+
+[Install]
+WantedBy=multi-user.target
