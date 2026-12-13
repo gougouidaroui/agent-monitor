@@ -14,7 +14,7 @@ Route::prefix('v1')->group(function () {
     Route::post('cert/renew', CertRenewController::class)->middleware('agent');
 });
 
-Route::prefix('ui')->group(function () {
+Route::prefix('ui')->middleware('ui')->group(function () {
     Route::get('agents', [AgentsUiController::class, 'index']);
     Route::get('agents/{agent}', [AgentsUiController::class, 'show']);
     Route::post('agents/{agent}/watch', [AgentsUiController::class, 'watch']);

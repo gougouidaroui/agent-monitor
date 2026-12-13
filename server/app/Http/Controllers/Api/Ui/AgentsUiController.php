@@ -135,12 +135,15 @@ class AgentsUiController extends Controller
         }
 
         $since = $range === '6h' ? now()->subHours(6) : now()->subHour();
+        $limit = $range === '6h' ? 2160 : 600;
         $rows = DB::table('metric_samples')
             ->where('agent_id', $agent->id)
             ->where('ts', '>=', $since->utc()->format('Y-m-d H:i:s'))
-            ->orderBy('ts')
-            ->limit(600)
+            ->orderByDesc('ts')
+            ->limit($limit)
             ->get(['ts', 'metrics'])
+            ->reverse()
+            ->values()
             ->map(fn ($r) => [
                 'ts' => str_replace(' ', 'T', $r->ts).'Z',
                 'metrics' => json_decode($r->metrics, true) ?? [],

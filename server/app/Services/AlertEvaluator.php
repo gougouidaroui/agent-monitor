@@ -34,6 +34,7 @@ class AlertEvaluator
             ->each(fn (AlertState $s) => $this->resolveState($s->rule, $agent, $s->target, $s->last_value, $now, 'rule disabled'));
 
         $sampleCache = null;
+        $maxFor = (int) $rules->where('metric', '!=', 'offline')->max('for_seconds');
 
         foreach ($rules as $rule) {
             if ($rule->metric === 'offline') {
@@ -47,7 +48,7 @@ class AlertEvaluator
 
             foreach ($targets as $item) {
                 $seenTargets[] = $item['target'];
-                $this->evaluateMetricTarget($rule, $agent, $item['target'], $item['metric'], $item['value'], $now, $sampleCache);
+                $this->evaluateMetricTarget($rule, $agent, $item['target'], $item['metric'], $item['value'], $now, $sampleCache, $maxFor);
             }
 
             // If a wildcard target disappeared (e.g. unmounted disk), resolve any open alert for it
@@ -86,6 +87,7 @@ class AlertEvaluator
         float $value,
         Carbon $now,
         ?Collection &$sampleCache,
+        int $maxFor,
     ): void {
         $existing = AlertState::where('alert_rule_id', $rule->id)
             ->where('agent_id', $agent->id)
@@ -110,13 +112,13 @@ class AlertEvaluator
             return;
         }
 
-        if ($rule->for_seconds === 0 || $this->sustainedBreach($rule, $agent, $metricKey, $sampleCache)) {
+        if ($rule->for_seconds === 0 || $this->sustainedBreach($rule, $agent, $metricKey, $sampleCache, $maxFor)) {
             $this->fireOrUpdate($rule, $agent, $target, $value, $now,
                 $this->formatSummary($rule, $agent, $metricKey, $value));
         }
     }
 
-    private function sustainedBreach(AlertRule $rule, Agent $agent, string $metricKey, ?Collection &$sampleCache): bool
+    private function sustainedBreach(AlertRule $rule, Agent $agent, string $metricKey, ?Collection &$sampleCache, int $maxFor): bool
     {
         if (! $agent->last_metrics_at) {
             return false;
@@ -127,9 +129,6 @@ class AlertEvaluator
         $maxGap = max(3 * max($agent->current_interval, 10), 180);
 
         if ($sampleCache === null) {
-            $maxFor = (int) AlertRule::where('enabled', true)
-                ->where(fn ($q) => $q->whereNull('agent_id')->orWhere('agent_id', $agent->id))
-                ->max('for_seconds');
             $sampleCache = DB::table('metric_samples')
                 ->where('agent_id', $agent->id)
                 ->where('ts', '>=', $latestTs->copy()->subSeconds($maxFor + $maxGap)->format('Y-m-d H:i:s'))

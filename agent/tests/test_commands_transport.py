@@ -91,3 +91,27 @@ def test_transport_gzips_and_authenticates():
 def test_transport_network_error():
     with pytest.raises(TransportError):
         Transport("http://127.0.0.1:1", timeout=(0.5, 0.5)).post("/x", {})
+
+
+def test_executor_bounds_final_command_ids():
+    class _StubStore:
+        def __init__(self):
+            self.calls = []
+
+        def add_result(self, cid, res):
+            self.calls.append((cid, res))
+
+    stub = _StubStore()
+    ex = CommandExecutor(stub, handlers={})
+    try:
+        for cid in range(1, 506):
+            ex._finish(cid, "ok", data={"i": cid})
+        assert len(ex._final) == 500
+        assert 1 not in ex._final and 5 not in ex._final
+        assert 6 in ex._final and 505 in ex._final
+        assert len(stub.calls) == 505
+
+        ex._finish(505, "error", error="late")
+        assert len(stub.calls) == 505
+    finally:
+        ex.shutdown()

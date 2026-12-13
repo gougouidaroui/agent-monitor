@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Middleware\AuthenticateAgent;
+use App\Http\Middleware\AuthenticateUi;
 use App\Http\Middleware\DecompressGzipRequest;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -17,7 +18,10 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // First, so every later middleware sees the inflated body
         $middleware->prepend(DecompressGzipRequest::class);
-        $middleware->alias(['agent' => AuthenticateAgent::class]);
+        $middleware->alias([
+            'agent' => AuthenticateAgent::class,
+            'ui' => AuthenticateUi::class,
+        ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->shouldRenderJsonWhen(

@@ -33,27 +33,34 @@ class MetricsRollup
             }
         }
 
-        $written = 0;
+        if (! $agg) {
+            return 0;
+        }
+
+        $batch = [];
+        $hourStr = $from->format('Y-m-d H:i:s');
         foreach ($agg as $agentId => $metrics) {
             $out = [];
             foreach ($metrics as $k => [$min, $sum, $max, $n]) {
                 $out[$k] = [round($min, 3), round($sum / $n, 3), round($max, 3)];
             }
-            $existing = DB::table('metric_hourly')->where('agent_id', $agentId)->where('hour', $from)->value('source');
-            if ($existing === 'agent') {
-                continue;
-            }
-            DB::table('metric_hourly')->upsert([[
+            $batch[] = [
                 'agent_id' => $agentId,
-                'hour' => $from->format('Y-m-d H:i:s'),
+                'hour' => $hourStr,
                 'metrics' => json_encode((object) $out),
                 'samples' => $counts[$agentId],
                 'source' => 'server',
-            ]], ['agent_id', 'hour'], ['metrics', 'samples']);
-            $written++;
+            ];
         }
 
-        return $written;
+        foreach (array_chunk($batch, 500) as $chunk) {
+            DB::table('metric_hourly')->upsert($chunk, ['agent_id', 'hour'], [
+                'metrics' => DB::raw("IF(source = 'agent', metrics, VALUES(metrics))"),
+                'samples' => DB::raw("IF(source = 'agent', samples, VALUES(samples))"),
+            ]);
+        }
+
+        return count($batch);
     }
 
     /** Deletes rows older than $before in chunks, so the table is never locked for long. */

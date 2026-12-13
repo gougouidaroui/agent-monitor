@@ -123,4 +123,59 @@ class UiApiTest extends TestCase
 
         $this->postJson("/api/ui/enrollment/tokens/{$tok['record']['id']}/revoke")->assertOk();
     }
+
+    public function test_ui_token_auth_enforced_when_configured(): void
+    {
+        config(['lanmon.ui_token' => 'secret-ui-token']);
+
+        $this->getJson('/api/ui/agents')->assertUnauthorized();
+        $this->withToken('wrong')->getJson('/api/ui/agents')->assertUnauthorized();
+        $this->withToken('secret-ui-token')->getJson('/api/ui/agents')->assertOk();
+        $this->withHeader('X-UI-Token', 'secret-ui-token')->getJson('/api/ui/agents')->assertOk();
+    }
+
+    public function test_metrics_6h_returns_more_than_600_samples_and_1h_caps_at_600(): void
+    {
+        $agent6h = $this->makeAgent();
+        $base6h = now()->utc()->subMinutes(330);
+        $rows6h = [];
+        for ($i = 1; $i <= 650; $i++) {
+            $rows6h[] = [
+                'agent_id' => $agent6h->id,
+                'seq' => $i,
+                'ts' => $base6h->copy()->addSeconds($i * 30)->format('Y-m-d H:i:s'),
+                'metrics' => json_encode(['cpu' => $i]),
+            ];
+        }
+        DB::table('metric_samples')->insert($rows6h);
+
+        $res6h = $this->getJson("/api/ui/agents/{$agent6h->id}/metrics?range=6h")
+            ->assertOk()
+            ->assertJsonPath('kind', 'raw')
+            ->assertJsonCount(650, 'points')
+            ->json('points');
+        $this->assertSame(1, $res6h[0]['metrics']['cpu']);
+        $this->assertSame(650, $res6h[649]['metrics']['cpu']);
+
+        $agent1h = $this->makeAgent();
+        $base1h = now()->utc()->subMinutes(55);
+        $rows1h = [];
+        for ($i = 1; $i <= 620; $i++) {
+            $rows1h[] = [
+                'agent_id' => $agent1h->id,
+                'seq' => $i,
+                'ts' => $base1h->copy()->addSeconds($i * 5)->format('Y-m-d H:i:s'),
+                'metrics' => json_encode(['cpu' => $i]),
+            ];
+        }
+        DB::table('metric_samples')->insert($rows1h);
+
+        $res1h = $this->getJson("/api/ui/agents/{$agent1h->id}/metrics?range=1h")
+            ->assertOk()
+            ->assertJsonPath('kind', 'raw')
+            ->assertJsonCount(600, 'points')
+            ->json('points');
+        $this->assertSame(21, $res1h[0]['metrics']['cpu']);
+        $this->assertSame(620, $res1h[599]['metrics']['cpu']);
+    }
 }

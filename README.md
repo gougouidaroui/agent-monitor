@@ -194,7 +194,7 @@ powershell -ExecutionPolicy Bypass -File .\windows\install.ps1 `
 ## 5. Every detail to watch out for
 
 ### General & Server
-- **UI authentication is not enabled yet:** `/api/ui/*` routes are currently unauthenticated for local development. Before exposing the console on a shared LAN, add Laravel session/user login or put the UI behind a reverse-proxy auth layer (do **not** expose `/api/ui/*` openly on an untrusted network).
+- **UI authentication:** Set `LANMON_UI_TOKEN` in `server/.env` (or put the console behind reverse-proxy auth) before exposing `/api/ui/*` on a shared LAN. When unset, `/api/ui/*` stays open for local development.
 - **Scheduler + Queue worker must run in production:**
   - Add `* * * * * cd /path/to/server && php artisan schedule:run >> /dev/null 2>&1` to cron (handles `lanmon:mark-offline`, `lanmon:evaluate-alerts`, `lanmon:expire-commands`, `lanmon:rollup`, `lanmon:prune`).
   - Run `php artisan queue:work` under `systemd`/Supervisor so check-ins stay fast and alerts evaluate asynchronously.

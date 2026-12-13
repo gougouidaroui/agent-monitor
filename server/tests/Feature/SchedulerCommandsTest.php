@@ -97,6 +97,23 @@ class SchedulerCommandsTest extends TestCase
         $r2 = DB::table('metric_hourly')->where('agent_id', $a2->id)->where('hour', $hour)->first();
         $this->assertSame('agent', $r2->source);
         $this->assertSame(360, $r2->samples);
+
+        // Re-running rollup with late samples recomputes server rows while still preserving agent rows
+        DB::table('metric_samples')->insert([
+            ['agent_id' => $a1->id, 'seq' => 3, 'ts' => $hour->copy()->addMinutes(3), 'metrics' => json_encode(['cpu' => 30, 'mem' => 70])],
+            ['agent_id' => $a2->id, 'seq' => 2, 'ts' => $hour->copy()->addMinutes(2), 'metrics' => json_encode(['cpu' => 88])],
+        ]);
+        $this->artisan('lanmon:rollup', ['--hours' => 2])->assertExitCode(0);
+
+        $r1Again = DB::table('metric_hourly')->where('agent_id', $a1->id)->where('hour', $hour)->first();
+        $this->assertSame('server', $r1Again->source);
+        $this->assertSame(3, $r1Again->samples);
+        $this->assertEquals([10, 20, 30], json_decode($r1Again->metrics, true)['cpu']);
+
+        $r2Again = DB::table('metric_hourly')->where('agent_id', $a2->id)->where('hour', $hour)->first();
+        $this->assertSame('agent', $r2Again->source);
+        $this->assertSame(360, $r2Again->samples);
+        $this->assertEquals([5, 10, 15], json_decode($r2Again->metrics, true)['cpu']);
     }
 
     public function test_prune_removes_old_rows_and_keeps_recent_rows(): void

@@ -2,14 +2,17 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\EvaluateAgentAlerts;
 use App\Models\Agent;
 use App\Models\Alert;
 use App\Models\AlertRule;
 use App\Models\AlertState;
 use App\Models\EnrollmentToken;
 use App\Services\AlertEvaluator;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -291,5 +294,54 @@ class AlertingTest extends TestCase
         $this->assertSame('resolved', Alert::firstOrFail()->status);
         $this->artisan('lanmon:alert', ['action' => 'rules'])->assertExitCode(0);
         $this->artisan('lanmon:alert', ['action' => 'list', '--all' => true])->assertExitCode(0);
+    }
+
+    public function test_evaluate_agent_alerts_job_is_unique_until_processing_with_ttl(): void
+    {
+        $job = new EvaluateAgentAlerts(42);
+
+        $this->assertInstanceOf(ShouldBeUniqueUntilProcessing::class, $job);
+        $this->assertSame(120, $job->uniqueFor);
+        $this->assertSame('42', $job->uniqueId());
+    }
+
+    public function test_offline_rule_duration_does_not_widen_metric_sample_lookback(): void
+    {
+        [$agent, $token] = $this->makeAgent();
+        AlertRule::create([
+            'name' => 'Long Offline',
+            'metric' => 'offline',
+            'for_seconds' => 3600,
+            'severity' => 'critical',
+        ]);
+        AlertRule::create([
+            'name' => 'High CPU',
+            'metric' => 'cpu',
+            'operator' => '>',
+            'threshold' => 80,
+            'for_seconds' => 60,
+            'severity' => 'warning',
+        ]);
+
+        $t0 = Carbon::parse('2026-12-01 12:00:00', 'UTC');
+        $this->sendSamples($agent, $token, [[
+            'seq' => 1, 'ts' => $t0->toIso8601ZuluString(), 'kind' => 'raw', 'm' => ['cpu' => 95],
+        ]]);
+
+        DB::flushQueryLog();
+        DB::enableQueryLog();
+        app(AlertEvaluator::class)->evaluateAgent($agent->fresh());
+        $sampleQueries = array_values(array_filter(
+            DB::getQueryLog(),
+            fn (array $q) => str_contains($q['query'], 'metric_samples')
+        ));
+        DB::disableQueryLog();
+
+        $this->assertCount(1, $sampleQueries);
+        // maxFor should come from the 60s cpu rule (60 + 180s gap = 240s), not the 3600s offline rule
+        $this->assertSame(
+            $t0->copy()->subSeconds(240)->format('Y-m-d H:i:s'),
+            $sampleQueries[0]['bindings'][1],
+        );
     }
 }

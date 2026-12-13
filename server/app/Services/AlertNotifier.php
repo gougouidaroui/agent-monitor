@@ -31,7 +31,7 @@ class AlertNotifier
         $webhook = config('lanmon.alert_webhook_url');
         if ($webhook) {
             try {
-                Http::timeout(5)->post($webhook, $payload);
+                Http::timeout(5)->post($webhook, $payload)->throw();
             } catch (\Throwable $e) {
                 Log::warning('alert webhook failed: '.$e->getMessage(), ['alert_id' => $alert->id]);
             }

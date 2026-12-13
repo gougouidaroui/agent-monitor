@@ -1,15 +1,33 @@
+export const UI_TOKEN_KEY = 'lanmon_ui_token';
+
+export function getUiToken() {
+    return typeof localStorage !== 'undefined' ? localStorage.getItem(UI_TOKEN_KEY) || '' : '';
+}
+
+export function setUiToken(token) {
+    if (typeof localStorage === 'undefined') return;
+    const clean = token.trim();
+    if (clean) localStorage.setItem(UI_TOKEN_KEY, clean);
+    else localStorage.removeItem(UI_TOKEN_KEY);
+}
+
 export async function api(path, options = {}) {
+    const { headers, ...rest } = options;
+    const token = getUiToken();
     const res = await fetch(path, {
+        ...rest,
         headers: {
             Accept: 'application/json',
             'Content-Type': 'application/json',
-            ...(options.headers || {}),
+            ...(token ? { Authorization: `Bearer ${token}` } : {}),
+            ...(headers || {}),
         },
-        ...options,
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
-        throw new Error(data.message || `Request failed (${res.status})`);
+        const err = new Error(data.message || `Request failed (${res.status})`);
+        err.status = res.status;
+        throw err;
     }
     return data;
 }

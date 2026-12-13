@@ -43,4 +43,7 @@ return [
     'agent_cert_days' => (int) env('LANMON_AGENT_CERT_DAYS', 90),
     'mtls_mode' => env('LANMON_MTLS_MODE', 'off'), // off | optional | required
     'trusted_proxies' => array_filter(array_map('trim', explode(',', (string) env('LANMON_TRUSTED_PROXIES', '127.0.0.1,::1')))),
+
+    // UI API auth (optional shared bearer token; leave unset for local dev)
+    'ui_token' => env('LANMON_UI_TOKEN'),
 ];

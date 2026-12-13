@@ -141,14 +141,17 @@ class CommandExecutor:
         self.handlers = handlers if handlers is not None else HANDLERS
         self.now = now
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cmd")
-        self._final: set[int] = set()
+        self._final: dict[int, None] = {}
+        self._final_max = 500
         self._lock = threading.Lock()
 
     def _finish(self, cmd_id: int, status: str, data=None, error: str | None = None) -> None:
         with self._lock:
             if cmd_id in self._final:
                 return  # e.g. finished after we already reported a timeout
-            self._final.add(cmd_id)
+            if len(self._final) >= self._final_max:
+                self._final.pop(next(iter(self._final)))
+            self._final[cmd_id] = None
         res = {"command_id": cmd_id, "status": status, "finished_at": iso(self.now())}
         if data is not None:
             res["data"] = data
