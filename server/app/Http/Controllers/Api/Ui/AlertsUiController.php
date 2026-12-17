@@ -3,11 +3,10 @@
 namespace App\Http\Controllers\Api\Ui;
 
 use App\Http\Controllers\Controller;
-use App\Models\Agent;
+use App\Jobs\EvaluateAgentAlerts;
 use App\Models\Alert;
 use App\Models\AlertRule;
 use App\Models\AlertState;
-use App\Services\AlertEvaluator;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
@@ -80,7 +79,7 @@ class AlertsUiController extends Controller
         return response()->json(['rule' => $rule->load('agent:id,hostname')], 201);
     }
 
-    public function updateRule(Request $request, AlertRule $rule, AlertEvaluator $evaluator): JsonResponse
+    public function updateRule(Request $request, AlertRule $rule): JsonResponse
     {
         $data = $request->validate([
             'enabled' => ['required', 'boolean'],
@@ -89,7 +88,9 @@ class AlertsUiController extends Controller
         $rule->update(['enabled' => $data['enabled']]);
         if (! $data['enabled']) {
             $agentIds = AlertState::where('alert_rule_id', $rule->id)->where('state', 'firing')->pluck('agent_id')->unique();
-            Agent::whereIn('id', $agentIds)->get()->each(fn (Agent $a) => $evaluator->evaluateAgent($a));
+            foreach ($agentIds as $agentId) {
+                EvaluateAgentAlerts::dispatch((int) $agentId);
+            }
         }
 
         return response()->json(['rule' => $rule->fresh('agent:id,hostname')]);

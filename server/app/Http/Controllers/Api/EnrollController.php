@@ -8,6 +8,7 @@ use App\Models\EnrollmentToken;
 use App\Services\PrivateCa;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -31,7 +32,7 @@ class EnrollController extends Controller
         }
 
         try {
-            return DB::transaction(function () use ($data, $request, $ca) {
+            return Cache::lock('enroll:'.hash('sha256', $data['machine_id']), 10)->block(5, fn () => DB::transaction(function () use ($data, $request, $ca) {
                 $token = EnrollmentToken::findUsable($data['enrollment_token'], lock: true);
                 if (! $token) {
                     return response()->json(['message' => 'invalid or expired enrollment token'], 401);
@@ -53,7 +54,7 @@ class EnrollController extends Controller
                 ];
 
                 // Same machine enrolling again (reinstall, wiped data dir): keep its history, rotate token & certs
-                $agent = Agent::where('machine_id', $data['machine_id'])->whereNull('revoked_at')->first();
+                $agent = Agent::where('machine_id', $data['machine_id'])->whereNull('revoked_at')->lockForUpdate()->first();
                 if ($agent) {
                     $agent->update($attrs + ['boot_id' => null]);
                     $agent->certificates()->whereNull('revoked_at')->update(['revoked_at' => now()]);
@@ -81,7 +82,7 @@ class EnrollController extends Controller
                 }
 
                 return response()->json($response, 201);
-            });
+            }));
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }

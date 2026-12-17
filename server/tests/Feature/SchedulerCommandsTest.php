@@ -136,4 +136,37 @@ class SchedulerCommandsTest extends TestCase
         $this->assertSame(1, DB::table('metric_samples')->where('agent_id', $agent->id)->count());
         $this->assertSame(1, DB::table('metric_hourly')->where('agent_id', $agent->id)->count());
     }
+
+    public function test_prune_removes_old_commands_events_and_resolved_alerts_only(): void
+    {
+        $agent = $this->makeAgent();
+        $old = now()->subDays(120);
+        $recent = now()->subDays(2);
+
+        DB::table('agent_commands')->insert([
+            ['agent_id' => $agent->id, 'type' => 'ping', 'status' => 'ok', 'created_at' => $old, 'updated_at' => $old],
+            ['agent_id' => $agent->id, 'type' => 'ping', 'status' => 'ok', 'created_at' => $recent, 'updated_at' => $recent],
+        ]);
+        DB::table('agent_events')->insert([
+            ['agent_id' => $agent->id, 'type' => 'online', 'created_at' => $old],
+            ['agent_id' => $agent->id, 'type' => 'online', 'created_at' => $recent],
+        ]);
+        $ruleId = DB::table('alert_rules')->insertGetId([
+            'name' => 'cpu-high', 'metric' => 'cpu', 'operator' => '>', 'threshold' => 90,
+            'for_seconds' => 60, 'severity' => 'warning', 'enabled' => true,
+            'created_at' => $old, 'updated_at' => $old,
+        ]);
+        DB::table('alerts')->insert([
+            ['alert_rule_id' => $ruleId, 'agent_id' => $agent->id, 'severity' => 'warning', 'status' => 'resolved', 'summary' => 'old resolved', 'fired_at' => $old, 'resolved_at' => $old, 'created_at' => $old, 'updated_at' => $old],
+            ['alert_rule_id' => $ruleId, 'agent_id' => $agent->id, 'severity' => 'warning', 'status' => 'firing', 'summary' => 'old firing', 'fired_at' => $old, 'resolved_at' => null, 'created_at' => $old, 'updated_at' => $old],
+            ['alert_rule_id' => $ruleId, 'agent_id' => $agent->id, 'severity' => 'warning', 'status' => 'resolved', 'summary' => 'recent resolved', 'fired_at' => $recent, 'resolved_at' => $recent, 'created_at' => $recent, 'updated_at' => $recent],
+        ]);
+
+        $this->artisan('lanmon:prune')->assertExitCode(0);
+
+        $this->assertSame(1, DB::table('agent_commands')->where('agent_id', $agent->id)->count());
+        $this->assertSame(1, DB::table('agent_events')->where('agent_id', $agent->id)->count());
+        $remainingAlerts = DB::table('alerts')->where('agent_id', $agent->id)->pluck('summary')->all();
+        $this->assertEqualsCanonicalizing(['old firing', 'recent resolved'], $remainingAlerts);
+    }
 }

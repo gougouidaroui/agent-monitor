@@ -41,6 +41,16 @@ export function formatAgo(iso) {
     return `${Math.floor(diff / 86400)}d ago`;
 }
 
+export function formatUntil(iso) {
+    if (!iso) return 'Never';
+    const diff = Math.round((new Date(iso).getTime() - Date.now()) / 1000);
+    if (diff <= 0) return formatAgo(iso);
+    if (diff < 60) return `in ${diff}s`;
+    if (diff < 3600) return `in ${Math.floor(diff / 60)}m`;
+    if (diff < 86400) return `in ${Math.floor(diff / 3600)}h`;
+    return `in ${Math.floor(diff / 86400)}d`;
+}
+
 export function formatPct(v) {
     if (v === null || v === undefined || Number.isNaN(Number(v))) return '—';
     return `${Number(v).toFixed(1)}%`;

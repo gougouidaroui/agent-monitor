@@ -53,9 +53,10 @@ if [ ! -f /etc/lanmon-agent/agent.toml ]; then
   [ -n "$SERVER_URL" ] || { echo "--server-url is required on first install" >&2; exit 2; }
   CA_LINE=""
   [ -f /etc/lanmon-agent/ca.crt ] && CA_LINE='ca_file = "/etc/lanmon-agent/ca.crt"'
+  install -m 0640 -o root -g lanmon /dev/null /etc/lanmon-agent/agent.toml
   cat > /etc/lanmon-agent/agent.toml <<EOF
 server_url = "${SERVER_URL}"
-enrollment_token = "${TOKEN}"
+enrollment_token = ""
 data_dir = "/var/lib/lanmon-agent"
 sample_interval = 10
 default_interval = 30
@@ -63,19 +64,18 @@ ${CA_LINE}
 request_cert = "auto"
 log_level = "INFO"
 EOF
-  chown root:lanmon /etc/lanmon-agent/agent.toml
-  chmod 0640 /etc/lanmon-agent/agent.toml
 fi
 
 if [ -n "$TOKEN" ] && [ ! -f /var/lib/lanmon-agent/identity.json ]; then
-  su -s /bin/sh lanmon -c "/opt/lanmon-agent/venv/bin/lanmon-agent --config /etc/lanmon-agent/agent.toml enroll"
-  # Remove one-time enrollment token from config once enrolled
-  sed -i 's/^enrollment_token = .*/enrollment_token = ""/' /etc/lanmon-agent/agent.toml
+  LANMON_ENROLLMENT_TOKEN="$TOKEN" su -s /bin/sh lanmon -c \
+    "/opt/lanmon-agent/venv/bin/lanmon-agent --config /etc/lanmon-agent/agent.toml enroll"
 fi
 
-/opt/lanmon-agent/venv/bin/lanmon-agent --config /etc/lanmon-agent/agent.toml check-config || true
+su -s /bin/sh lanmon -c \
+  "/opt/lanmon-agent/venv/bin/lanmon-agent --config /etc/lanmon-agent/agent.toml check-config" || true
 
 install -m 0644 "$SCRIPT_DIR/lanmon-agent.service" /etc/systemd/system/lanmon-agent.service
 systemctl daemon-reload
-systemctl enable --now lanmon-agent.service
+systemctl enable lanmon-agent.service
+systemctl restart lanmon-agent.service
 systemctl status --no-pager lanmon-agent.service || true

@@ -33,6 +33,21 @@ def cert_expires_at(cert_pem: str) -> datetime:
     return cert.not_valid_after_utc
 
 
+def verify_cert_matches_key(cert_pem: str, key_pem: str) -> datetime:
+    """Validate cert PEM and ensure its public key matches key_pem. Returns cert expiry."""
+    cert = x509.load_pem_x509_certificate(cert_pem.encode("ascii"))
+    key = serialization.load_pem_private_key(key_pem.encode("ascii"), password=None)
+    cert_pub = cert.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    key_pub = key.public_key().public_bytes(
+        serialization.Encoding.PEM, serialization.PublicFormat.SubjectPublicKeyInfo
+    )
+    if cert_pub != key_pub:
+        raise ValueError("client certificate public key does not match private key")
+    return cert.not_valid_after_utc
+
+
 def needs_renewal(expires_at_iso: str, renew_days: int = 30, now: datetime | None = None) -> bool:
     if not expires_at_iso:
         return False
@@ -44,10 +59,19 @@ def needs_renewal(expires_at_iso: str, renew_days: int = 30, now: datetime | Non
 def write_secret_file(path: Path, contents: str, mode: int = 0o600) -> str:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(contents, "utf-8")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, mode)
     try:
-        os.chmod(tmp, mode)
-    except OSError:
-        pass  # Windows: rely on data_dir ACL
+        try:
+            os.chmod(fd, mode)
+        except OSError:
+            pass  # Windows: rely on data_dir ACL
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(contents)
+    except Exception:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+        raise
     os.replace(tmp, path)
     return str(path.resolve())

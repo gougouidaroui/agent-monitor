@@ -8,6 +8,7 @@ use App\Models\AgentCommand;
 use App\Models\Alert;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\DB;
 
 class AgentsUiController extends Controller
@@ -28,10 +29,14 @@ class AgentsUiController extends Controller
                 ->orWhere('os', 'like', "%{$search}%"));
         }
 
-        $agents = $q->withCount(['alerts as firing_alerts_count' => fn ($a) => $a->where('status', 'firing')])
+        $rows = $q->withCount(['alerts as firing_alerts_count' => fn ($a) => $a->where('status', 'firing')])
             ->with(['certificates' => fn ($c) => $c->whereNull('revoked_at')->latest('expires_at')->limit(1)])
-            ->get()
-            ->map(fn (Agent $a) => [
+            ->get();
+
+        $watchKeys = $rows->map(fn (Agent $a) => "watch:agent:{$a->id}")->all();
+        $watched = $watchKeys ? Cache::many($watchKeys) : [];
+
+        $agents = $rows->map(fn (Agent $a) => [
                 'id' => $a->id,
                 'uuid' => $a->uuid,
                 'hostname' => $a->hostname,
@@ -48,16 +53,26 @@ class AgentsUiController extends Controller
                 'last_metrics_at' => $a->last_metrics_at?->toIso8601ZuluString(),
                 'last_seen_at' => $a->last_seen_at?->toIso8601ZuluString(),
                 'firing_alerts_count' => $a->firing_alerts_count,
-                'watched' => $a->isWatched(),
+                'watched' => ! empty($watched["watch:agent:{$a->id}"]),
                 'cert_expires_at' => $a->certificates->first()?->expires_at?->toIso8601ZuluString(),
             ]);
 
+        $agentCounts = Agent::whereNull('revoked_at')
+            ->selectRaw('status, COUNT(*) as n')
+            ->groupBy('status')
+            ->pluck('n', 'status');
+
+        $alertCounts = Alert::where('status', 'firing')
+            ->selectRaw('severity, COUNT(*) as n')
+            ->groupBy('severity')
+            ->pluck('n', 'severity');
+
         $counts = [
-            'total' => Agent::whereNull('revoked_at')->count(),
-            'online' => Agent::whereNull('revoked_at')->where('status', 'online')->count(),
-            'offline' => Agent::whereNull('revoked_at')->where('status', 'offline')->count(),
-            'firing_alerts' => Alert::where('status', 'firing')->count(),
-            'critical_alerts' => Alert::where('status', 'firing')->where('severity', 'critical')->count(),
+            'total' => (int) $agentCounts->sum(),
+            'online' => (int) ($agentCounts['online'] ?? 0),
+            'offline' => (int) ($agentCounts['offline'] ?? 0),
+            'firing_alerts' => (int) $alertCounts->sum(),
+            'critical_alerts' => (int) ($alertCounts['critical'] ?? 0),
         ];
 
         return response()->json([

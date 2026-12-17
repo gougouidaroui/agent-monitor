@@ -23,7 +23,7 @@ class CertRenewController extends Controller
         /** @var Agent $agent */
         $agent = $request->attributes->get('agent');
         $subj = @openssl_csr_get_subject($data['csr'], true) ?: [];
-        if (($subj['CN'] ?? '') !== $agent->uuid) {
+        if (! is_string($subj['CN'] ?? null) || $subj['CN'] !== $agent->uuid) {
             return response()->json(['message' => 'CSR CN must match agent_id'], 422);
         }
 
@@ -32,6 +32,17 @@ class CertRenewController extends Controller
         } catch (\InvalidArgumentException $e) {
             return response()->json(['message' => $e->getMessage()], 422);
         }
+
+        // Keep the new cert and at most 1 previous active cert as a brief grace window
+        $keepIds = $agent->certificates()
+            ->whereNull('revoked_at')
+            ->latest('id')
+            ->limit(2)
+            ->pluck('id');
+        $agent->certificates()
+            ->whereNull('revoked_at')
+            ->whereNotIn('id', $keepIds)
+            ->update(['revoked_at' => now()]);
 
         $agent->logEvent('cert-renewed', ['serial' => $cert['serial']]);
 

@@ -25,13 +25,17 @@ class AlertEvaluator
             ->where(fn ($q) => $q->whereNull('agent_id')->orWhere('agent_id', $agent->id))
             ->get();
 
+        // Preload all alert states for this agent once to avoid N+1 queries per (rule, target)
+        $states = AlertState::where('agent_id', $agent->id)->with('rule')->get();
+        $statesByKey = $states->keyBy(fn (AlertState $s) => $s->alert_rule_id.':'.$s->target);
+
         // Resolve any open states belonging to rules that were disabled or no longer apply
-        $activeRuleIds = $rules->pluck('id')->all();
-        AlertState::where('agent_id', $agent->id)
-            ->where('state', 'firing')
-            ->when($activeRuleIds, fn ($q) => $q->whereNotIn('alert_rule_id', $activeRuleIds))
-            ->get()
-            ->each(fn (AlertState $s) => $this->resolveState($s->rule, $agent, $s->target, $s->last_value, $now, 'rule disabled'));
+        $activeRuleIds = array_flip($rules->pluck('id')->all());
+        foreach ($states as $s) {
+            if ($s->state === 'firing' && ! isset($activeRuleIds[$s->alert_rule_id]) && $s->rule) {
+                $this->resolveState($s->rule, $agent, $s->target, $s->last_value, $now, 'rule disabled');
+            }
+        }
 
         $sampleCache = null;
         $maxFor = (int) $rules->where('metric', '!=', 'offline')->max('for_seconds');
@@ -47,17 +51,17 @@ class AlertEvaluator
             $seenTargets = [];
 
             foreach ($targets as $item) {
-                $seenTargets[] = $item['target'];
-                $this->evaluateMetricTarget($rule, $agent, $item['target'], $item['metric'], $item['value'], $now, $sampleCache, $maxFor);
+                $seenTargets[$item['target']] = true;
+                $existing = $statesByKey->get($rule->id.':'.$item['target']);
+                $this->evaluateMetricTarget($rule, $agent, $item['target'], $item['metric'], $item['value'], $now, $sampleCache, $maxFor, $existing);
             }
 
             // If a wildcard target disappeared (e.g. unmounted disk), resolve any open alert for it
-            AlertState::where('alert_rule_id', $rule->id)
-                ->where('agent_id', $agent->id)
-                ->where('state', 'firing')
-                ->when($seenTargets, fn ($q) => $q->whereNotIn('target', $seenTargets))
-                ->get()
-                ->each(fn (AlertState $s) => $this->resolveState($rule, $agent, $s->target, $s->last_value, $now, 'metric absent'));
+            foreach ($states as $s) {
+                if ($s->alert_rule_id === $rule->id && $s->state === 'firing' && ! isset($seenTargets[$s->target])) {
+                    $this->resolveState($rule, $agent, $s->target, $s->last_value, $now, 'metric absent');
+                }
+            }
         }
     }
 
@@ -88,12 +92,8 @@ class AlertEvaluator
         Carbon $now,
         ?Collection &$sampleCache,
         int $maxFor,
+        ?AlertState $existing = null,
     ): void {
-        $existing = AlertState::where('alert_rule_id', $rule->id)
-            ->where('agent_id', $agent->id)
-            ->where('target', $target)
-            ->first();
-
         $isFiring = $existing?->state === 'firing';
 
         if ($isFiring) {

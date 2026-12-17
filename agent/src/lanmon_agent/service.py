@@ -9,6 +9,7 @@ import signal
 import socket
 import sys
 import threading
+import time
 import uuid
 from pathlib import Path
 
@@ -16,7 +17,7 @@ from . import __version__
 from .checkin import CheckinLoop
 from .commands import CommandExecutor
 from .config import Config, Identity
-from .pki import cert_expires_at, generate_key_and_csr, needs_renewal, write_secret_file
+from .pki import generate_key_and_csr, needs_renewal, verify_cert_matches_key, write_secret_file
 from .sampler import Sampler
 from .store import Store, iso
 from .transport import Transport, TransportError
@@ -98,13 +99,25 @@ def make_transport(cfg: Config, identity: Identity | None = None) -> Transport:
     return Transport(cfg.server_url, token=token, ca_file=ca_file, client_cert=client_cert, client_key=client_key)
 
 
-def _save_cert_material(cfg: Config, ident: Identity, cert_pem: str, key_pem: str, ca_pem: str = "") -> None:
+def _save_cert_material(cfg: Config, ident: Identity, cert_pem: str, key_pem: str, ca_pem: str = "") -> list[str]:
+    expires = verify_cert_matches_key(cert_pem, key_pem)
     certs_dir = cfg.data_dir / "certs"
-    ident.key_file = write_secret_file(certs_dir / "client.key", key_pem, 0o600)
-    ident.cert_file = write_secret_file(certs_dir / "client.crt", cert_pem, 0o644)
+    old_files = [p for p in (ident.key_file, ident.cert_file) if p]
+    tag = time.time_ns()
+    ident.key_file = write_secret_file(certs_dir / f"client.{tag}.key", key_pem, 0o600)
+    ident.cert_file = write_secret_file(certs_dir / f"client.{tag}.crt", cert_pem, 0o644)
     if ca_pem:
         ident.ca_file = write_secret_file(certs_dir / "ca.crt", ca_pem, 0o644)
-    ident.cert_expires_at = iso(cert_expires_at(cert_pem))
+    ident.cert_expires_at = iso(expires)
+    return [p for p in old_files if p not in (ident.key_file, ident.cert_file)]
+
+
+def _cleanup_files(paths: list[str]) -> None:
+    for p in paths:
+        try:
+            Path(p).unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def enroll(cfg: Config) -> Identity:
@@ -125,33 +138,62 @@ def enroll(cfg: Config) -> Identity:
         key_pem, csr_pem = generate_key_and_csr(mid)
         body["csr"] = csr_pem
 
-    reply = make_transport(cfg).post("/api/v1/enroll", body)
+    transport = make_transport(cfg)
+    try:
+        reply = transport.post("/api/v1/enroll", body)
+    finally:
+        transport.close()
     if reply.status not in (200, 201):
         raise RuntimeError(f"enrollment failed: HTTP {reply.status} {reply.data}")
 
     ident = Identity(agent_id=reply.data["agent_id"], agent_token=reply.data["agent_token"], server_url=cfg.server_url)
+    old_files: list[str] = []
     if reply.data.get("client_cert") and key_pem:
-        _save_cert_material(cfg, ident, reply.data["client_cert"], key_pem, reply.data.get("ca_cert", ""))
+        old_files = _save_cert_material(cfg, ident, reply.data["client_cert"], key_pem, reply.data.get("ca_cert", ""))
         log.info("saved mTLS client certificate (expires %s)", ident.cert_expires_at)
     ident.save(cfg.data_dir)
+    _cleanup_files(old_files)
     log.info("enrolled as agent %s", ident.agent_id)
     return ident
 
 
-def maybe_renew_cert(cfg: Config, ident: Identity, transport: Transport) -> bool:
+def maybe_renew_cert(
+    cfg: Config,
+    ident: Identity,
+    transport: Transport,
+    *,
+    retry_state: dict[str, float] | None = None,
+    retry_cooldown_s: float = 3600.0,
+) -> bool:
     if not ident.cert_file or not needs_renewal(ident.cert_expires_at, cfg.cert_renew_days):
+        return False
+    now_mono = time.monotonic()
+    if retry_state is not None and (now_mono - retry_state.get("last_fail", -retry_cooldown_s)) < retry_cooldown_s:
         return False
     key_pem, csr_pem = generate_key_and_csr(ident.agent_id)
     try:
         reply = transport.post("/api/v1/cert/renew", {"csr": csr_pem})
     except TransportError as e:
+        if retry_state is not None:
+            retry_state["last_fail"] = now_mono
         log.warning("certificate renewal failed (%s); will retry later", e)
         return False
     if reply.status != 200 or not reply.data.get("client_cert"):
+        if retry_state is not None:
+            retry_state["last_fail"] = now_mono
         log.warning("certificate renewal rejected: HTTP %s %s", reply.status, reply.data)
         return False
-    _save_cert_material(cfg, ident, reply.data["client_cert"], key_pem, reply.data.get("ca_cert", ""))
+    try:
+        old_files = _save_cert_material(cfg, ident, reply.data["client_cert"], key_pem, reply.data.get("ca_cert", ""))
+    except ValueError as e:
+        if retry_state is not None:
+            retry_state["last_fail"] = now_mono
+        log.warning("certificate renewal returned invalid cert (%s); keeping current cert", e)
+        return False
     ident.save(cfg.data_dir)
+    _cleanup_files(old_files)
+    if retry_state is not None:
+        retry_state.pop("last_fail", None)
     transport.set_tls(ca_file=cfg.ca_file or ident.ca_file, client_cert=ident.cert_file, client_key=ident.key_file)
     log.info("renewed mTLS client certificate (expires %s)", ident.cert_expires_at)
     return True
@@ -182,7 +224,7 @@ class Agent:
                 self.identity = enroll(self.cfg)
             except (TransportError, RuntimeError) as e:
                 attempt += 1
-                delay = rng.uniform(0, min(300, 10 * 2 ** attempt))
+                delay = rng.uniform(0, min(300, 10 * (2 ** min(attempt, 20))))
                 log.warning("enrollment failed (%s); retry in %.0fs", e, delay)
                 self.stop.wait(delay)
         return self.identity is not None
@@ -201,21 +243,28 @@ class Agent:
         t_sample.start()  # data is collected even before enrollment succeeds
 
         executor = CommandExecutor(self.store)
+        transport: Transport | None = None
+        renew_state: dict[str, float] = {}
         try:
             if not self._ensure_enrolled():
                 return
-            assert self.identity is not None
-            transport = make_transport(self.cfg, self.identity)
+            ident = self.identity
+            assert ident is not None
+            transport = make_transport(self.cfg, ident)
+            def _before_checkin() -> None:
+                maybe_renew_cert(self.cfg, ident, transport, retry_state=renew_state)
             loop = CheckinLoop(
-                self.store, transport, executor, self.identity.agent_id,
+                self.store, transport, executor, ident.agent_id,
                 default_interval=self.cfg.default_interval, min_interval=self.cfg.min_interval,
                 max_interval=self.cfg.max_interval, batch_max_rows=self.cfg.batch_max_rows,
                 batch_max_bytes=self.cfg.batch_max_bytes, on_config=self._apply_config,
-                on_before_checkin=lambda: maybe_renew_cert(self.cfg, self.identity, transport),
+                on_before_checkin=_before_checkin,
             )
             loop.run(self.stop)
         finally:
             self.stop.set()
+            if transport is not None:
+                transport.close()
             executor.shutdown()
             t_sample.join(timeout=5)
             self.store.close()

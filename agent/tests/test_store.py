@@ -61,6 +61,15 @@ def test_rollup_skips_inflight_rows(store):
     assert store.rollup(now=T0 + timedelta(hours=5)) == 1
 
 
+def test_rollup_skips_partial_inflight_hour(store):
+    store.add_sample(T0, {"cpu": 10})
+    store.add_sample(T0 + timedelta(minutes=10), {"cpu": 20})
+    batch = store.next_batch(max_rows=1)  # only first row in 08:xx is in flight
+    assert store.rollup(now=T0 + timedelta(hours=5)) == 0
+    store.release_inflight([b["seq"] for b in batch])
+    assert store.rollup(now=T0 + timedelta(hours=5)) == 2
+
+
 def test_enforce_cap_drops_oldest(store):
     for i in range(10):
         store.add_sample(T0 + timedelta(minutes=i), {"cpu": i})

@@ -65,7 +65,7 @@ source dev/env.sh
 ```bash
 dev/bin/db start
 ```
-This pulls `mysql:8.4` into `./.local/containers/`, stores database files in `./.local/mysql-data/`, exposes MySQL on `127.0.0.1:33061`, and initializes both `lanmon` and `lanmon_test` (`user=lanmon`, `password=lanmon`).
+This pulls `mysql:8.4` into `/var/tmp/lanmon-podman-$USER/` (keeping rootless Podman overlay layers out of `$HOME` and the repo), stores database files owned by your user in `./.local/mysql-data/`, exposes MySQL on `127.0.0.1:33061`, and initializes both `lanmon` and `lanmon_test` (`user=lanmon`, `password=lanmon`).
 
 Useful DB commands: `dev/bin/db status`, `dev/bin/db logs`, `dev/bin/db shell`, `dev/bin/db stop`, `dev/bin/db destroy`.
 

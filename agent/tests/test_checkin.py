@@ -124,3 +124,18 @@ def test_clock_skew_is_tracked(store):
     loop, _, _ = make(store, Reply(200, {"server_time": "2026-12-01T12:02:00Z"}))
     loop.run_once()
     assert loop.clock_skew_s == 120
+
+
+def test_high_failure_count_does_not_overflow_backoff(store):
+    loop, _, _ = make(store, TransportError("down"))
+    loop.failures = 2000
+    delay = loop.run_once()
+    assert delay <= loop.backoff_cap
+
+
+def test_retry_after_is_clamped_and_null_next_interval_ignored(store):
+    loop, _, _ = make(store, Reply(429, {}, retry_after=0), ok(next_interval=None))
+    assert loop.run_once() == 1.0
+    prev_interval = loop.interval
+    loop.run_once()
+    assert loop.interval == prev_interval

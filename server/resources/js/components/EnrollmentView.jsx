@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { api, formatAgo } from '../api';
+import { api, formatUntil } from '../api';
 
 export default function EnrollmentView() {
     const [data, setData] = useState(null);
@@ -43,8 +43,12 @@ export default function EnrollmentView() {
     }
 
     async function revokeToken(id) {
-        await api(`/api/ui/enrollment/tokens/${id}/revoke`, { method: 'POST' });
-        await load();
+        try {
+            await api(`/api/ui/enrollment/tokens/${id}/revoke`, { method: 'POST' });
+            await load();
+        } catch (err) {
+            setError(err.message);
+        }
     }
 
     const origin = window.location.origin;
@@ -163,7 +167,7 @@ export default function EnrollmentView() {
                                         <tr key={t.id}>
                                             <td>{t.label || `Token #${t.id}`}</td>
                                             <td className="num">{t.uses}{t.max_uses ? `/${t.max_uses}` : ''}</td>
-                                            <td className="num">{t.expires_at ? formatAgo(t.expires_at) : 'Never'}</td>
+                                            <td className="num">{t.expires_at ? formatUntil(t.expires_at) : 'Never'}</td>
                                             <td>
                                                 <span className={`tag ${active ? 'tag-online' : 'tag-offline'}`}>
                                                     {t.revoked_at ? 'Revoked' : expired ? 'Expired' : exhausted ? 'Used up' : 'Active'}

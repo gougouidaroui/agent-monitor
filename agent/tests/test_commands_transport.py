@@ -115,3 +115,16 @@ def test_executor_bounds_final_command_ids():
         assert len(stub.calls) == 505
     finally:
         ex.shutdown()
+
+
+def test_executor_handles_null_timeout_and_cancels_timers_on_shutdown(tmp_path):
+    st = Store(tmp_path / "c.db")
+    gate = threading.Event()
+    ex = CommandExecutor(st, handlers={"ok": lambda a: {"ok": True}, "wait": lambda a: gate.wait(2) or {}})
+    ex.submit({"id": 1, "type": "ok", "timeout": None})
+    assert wait_result(st, 1)["status"] == "ok"
+    ex.submit({"id": 2, "type": "wait", "timeout": 10})
+    gate.set()
+    ex.shutdown()
+    assert ex._timers == set()
+    st.close()

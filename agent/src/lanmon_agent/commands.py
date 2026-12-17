@@ -143,6 +143,7 @@ class CommandExecutor:
         self._pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="cmd")
         self._final: dict[int, None] = {}
         self._final_max = 500
+        self._timers: set[threading.Timer] = set()
         self._lock = threading.Lock()
 
     def _finish(self, cmd_id: int, status: str, data=None, error: str | None = None) -> None:
@@ -170,9 +171,11 @@ class CommandExecutor:
         if handler is None:
             return self._finish(cmd_id, "unknown", error=f"unsupported command type: {ctype!r}")
 
-        timeout = float(cmd.get("timeout", 30))
+        timeout = float(cmd.get("timeout") or 30)
         timer = threading.Timer(timeout, self._finish, args=(cmd_id, "timeout"), kwargs={"error": f"exceeded {timeout}s"})
         timer.daemon = True
+        with self._lock:
+            self._timers.add(timer)
 
         def run():
             try:
@@ -182,9 +185,16 @@ class CommandExecutor:
                 self._finish(cmd_id, "error", error=f"{type(e).__name__}: {e}")
             finally:
                 timer.cancel()
+                with self._lock:
+                    self._timers.discard(timer)
 
         timer.start()
         self._pool.submit(run)
 
     def shutdown(self) -> None:
-        self._pool.shutdown(wait=False, cancel_futures=True)
+        with self._lock:
+            timers = list(self._timers)
+            self._timers.clear()
+        for t in timers:
+            t.cancel()
+        self._pool.shutdown(wait=True, cancel_futures=True)

@@ -11,7 +11,7 @@ use Illuminate\Support\Facades\Route;
 Route::prefix('v1')->group(function () {
     Route::post('enroll', EnrollController::class)->middleware('throttle:10,1');
     Route::post('checkin', CheckinController::class)->middleware('agent');
-    Route::post('cert/renew', CertRenewController::class)->middleware('agent');
+    Route::post('cert/renew', CertRenewController::class)->middleware(['agent', 'throttle:5,60']);
 });
 
 Route::prefix('ui')->middleware('ui')->group(function () {

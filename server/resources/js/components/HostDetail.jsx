@@ -141,24 +141,42 @@ export default function HostDetail({ agentId, commandTypes, onClose, onRevoked }
     }
 
     useEffect(() => {
+        let active = true;
         setSelectedCmdId(null);
-        loadDetail();
-        loadMetrics(range);
+
+        async function fetchDetail() {
+            try {
+                const d = await api(`/api/ui/agents/${agentId}`);
+                if (!active) return;
+                setDetail(d);
+                setError('');
+            } catch (e) {
+                if (!active) return;
+                setError(e.message);
+            }
+        }
+
+        fetchDetail();
         api(`/api/ui/agents/${agentId}/watch`, { method: 'POST' }).catch(() => {});
 
-        const detailTimer = setInterval(loadDetail, 5000);
+        const detailTimer = setInterval(fetchDetail, 5000);
         const watchTimer = setInterval(() => {
             api(`/api/ui/agents/${agentId}/watch`, { method: 'POST' }).catch(() => {});
         }, 60000);
 
         return () => {
+            active = false;
             clearInterval(detailTimer);
             clearInterval(watchTimer);
         };
     }, [agentId]);
 
     useEffect(() => {
-        loadMetrics(range);
+        let active = true;
+        api(`/api/ui/agents/${agentId}/metrics?range=${range}`)
+            .then((m) => { if (active) setMetrics(m); })
+            .catch(() => {});
+        return () => { active = false; };
     }, [agentId, range]);
 
     async function runCommand(type) {
@@ -180,8 +198,12 @@ export default function HostDetail({ agentId, commandTypes, onClose, onRevoked }
 
     async function handleRevoke() {
         if (!window.confirm(`Revoke ${detail.agent.hostname} and its client certificates?`)) return;
-        await api(`/api/ui/agents/${agentId}/revoke`, { method: 'POST' });
-        onRevoked();
+        try {
+            await api(`/api/ui/agents/${agentId}/revoke`, { method: 'POST' });
+            onRevoked();
+        } catch (e) {
+            setError(e.message);
+        }
     }
 
     if (!detail) {

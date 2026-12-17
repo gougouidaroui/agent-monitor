@@ -146,19 +146,25 @@ class Store:
             rows = db.execute(
                 "SELECT seq, ts, payload FROM outbox WHERE kind='raw' AND ts < ? ORDER BY ts", (iso(cutoff),)
             ).fetchall()
-            rows = [r for r in rows if r[0] not in self._inflight]
             if not rows:
                 return 0
             buckets: dict[str, list[tuple[int, dict]]] = {}
+            inflight_hours: set[str] = set()
             for seq, ts, payload in rows:
-                buckets.setdefault(ts[:13], []).append((seq, json.loads(payload)))
+                hour = ts[:13]
+                if seq in self._inflight:
+                    inflight_hours.add(hour)
+                buckets.setdefault(hour, []).append((seq, json.loads(payload)))
+            collapsed = 0
             for hour, items in buckets.items():
+                if hour in inflight_hours:
+                    continue
                 agg: dict[str, list[float]] = {}
                 for _, m in items:
                     for k, v in m.items():
                         if isinstance(v, (int, float)) and not isinstance(v, bool):
                             agg.setdefault(k, []).append(float(v))
-                metrics = {k: [round(min(v), 3), round(sum(v) / len(v), 3), round(max(v), 3)] for k, v in agg.items()}
+                metrics: dict[str, object] = {k: [round(min(v), 3), round(sum(v) / len(v), 3), round(max(v), 3)] for k, v in agg.items()}
                 metrics["_n"] = len(items)
                 seq = self._take_seq(db)
                 db.execute(
@@ -166,7 +172,8 @@ class Store:
                     (seq, f"{hour}:00:00Z", json.dumps(metrics, separators=(",", ":"))),
                 )
                 db.executemany("DELETE FROM outbox WHERE seq=?", [(s,) for s, _ in items])
-            return len(rows)
+                collapsed += len(items)
+            return collapsed
 
     def enforce_cap(self, now: datetime, max_rows: int, max_age_days: int) -> int:
         """Drop the oldest rows beyond the size/age limits. The server will simply see a gap."""

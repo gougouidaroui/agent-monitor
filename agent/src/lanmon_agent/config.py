@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import tomllib
-from dataclasses import dataclass, field, asdict
+from dataclasses import dataclass, asdict
 from pathlib import Path
 
 
@@ -36,8 +36,7 @@ class Config:
         if path is not None:
             path = Path(path).resolve()
             base = path.parent
-            with path.open("rb") as fh:
-                raw = tomllib.load(fh)
+            raw = tomllib.loads(path.read_text("utf-8-sig"))
             known = {f for f in cls.__dataclass_fields__}
             unknown = set(raw) - known
             if unknown:
@@ -75,7 +74,6 @@ class Identity:
     key_file: str = ""
     ca_file: str = ""
     cert_expires_at: str = ""
-    extra: dict = field(default_factory=dict)
 
     @staticmethod
     def path(data_dir: Path) -> Path:
@@ -86,15 +84,26 @@ class Identity:
         p = cls.path(data_dir)
         if not p.exists():
             return None
-        return cls(**json.loads(p.read_text("utf-8")))
+        data = json.loads(p.read_text("utf-8"))
+        known = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in data.items() if k in known})
 
     def save(self, data_dir: Path) -> None:
         data_dir.mkdir(parents=True, exist_ok=True)
         p = self.path(data_dir)
         tmp = p.with_suffix(".tmp")
-        tmp.write_text(json.dumps(asdict(self), indent=2), "utf-8")
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         try:
-            os.chmod(tmp, 0o600)
-        except OSError:
-            pass  # Windows: rely on the data dir ACL set by the installer
+            try:
+                os.chmod(fd, 0o600)
+            except OSError:
+                pass  # Windows: rely on the data dir ACL set by the installer
+            with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                fh.write(json.dumps(asdict(self), indent=2))
+        except Exception:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
         os.replace(tmp, p)

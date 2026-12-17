@@ -76,6 +76,14 @@ class PrivateCaTest extends TestCase
         ])->assertOk();
         $renewRes->assertJsonStructure(['client_cert', 'ca_cert', 'cert_expires_at']);
         $this->assertSame(2, $agent->certificates()->count());
+        $this->assertSame(2, $agent->certificates()->whereNull('revoked_at')->count());
+
+        // Second renewal revokes the oldest cert so at most 2 remain active (current + previous grace)
+        $this->withToken($res->json('agent_token'))->postJson('/api/v1/cert/renew', [
+            'csr' => $this->makeCsr($agent->uuid),
+        ])->assertOk();
+        $this->assertSame(3, $agent->certificates()->count());
+        $this->assertSame(2, $agent->certificates()->whereNull('revoked_at')->count());
     }
 
     public function test_rejects_weak_or_tampered_csr(): void
@@ -133,12 +141,20 @@ class PrivateCaTest extends TestCase
             'X-Client-Cert' => $escapedCert,
         ])->postJson('/api/v1/checkin', $payload)->assertOk();
 
-        // 3) Spoofed header from untrusted proxy IP -> 401
+        // 3) Spoofed header from untrusted proxy IP (even with spoofed X-Forwarded-For) -> 401
         $this->withServerVariables(['REMOTE_ADDR' => '10.99.99.99'])
             ->withHeaders([
+                'X-Forwarded-For' => '127.0.0.1',
                 'X-Client-Verify' => 'SUCCESS',
                 'X-Client-Cert' => $escapedCert,
             ])->postJson('/api/v1/checkin', $payload)->assertUnauthorized();
+
+        // 3b) Forged X-Client-Fingerprint without X-Client-Cert -> 401
+        $fp = AgentCertificate::firstOrFail()->fingerprint_sha256;
+        $this->withHeaders([
+            'X-Client-Verify' => 'SUCCESS',
+            'X-Client-Fingerprint' => $fp,
+        ])->postJson('/api/v1/checkin', $payload)->assertUnauthorized();
 
         // 4) Revoking the agent revokes its certificates -> 401
         $this->artisan('lanmon:agent', ['action' => 'revoke', 'agent' => 'strict-box'])->assertExitCode(0);

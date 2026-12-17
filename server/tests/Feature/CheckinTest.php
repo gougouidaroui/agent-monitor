@@ -202,6 +202,26 @@ class CheckinTest extends TestCase
         $this->assertSame('init', $cmd->result['processes'][0]['name']);
     }
 
+    public function test_command_result_from_another_agent_is_ignored(): void
+    {
+        [$agentA] = $this->makeAgent();
+        [$agentB, $tokenB] = $this->makeAgent();
+        $cmd = AgentCommand::queue($agentA, 'ping', [], timeout: 30, ttl: 600);
+        $cmd->update(['status' => 'delivered', 'delivered_at' => now()]);
+
+        $this->withToken($tokenB)->postJson('/api/v1/checkin', $this->checkinPayload($agentB, [
+            'results' => [[
+                'command_id' => $cmd->id,
+                'status' => 'ok',
+                'finished_at' => now()->utc()->format('Y-m-d\TH:i:s\Z'),
+                'data' => ['spoofed' => true],
+            ]],
+        ]))->assertOk();
+
+        $this->assertSame('delivered', $cmd->fresh()->status);
+        $this->assertNull($cmd->fresh()->result);
+    }
+
     public function test_interval_policy_watch_backlog_and_overload(): void
     {
         [$agent, $token] = $this->makeAgent(['base_interval' => 12]);

@@ -16,6 +16,7 @@ case "${1:-status}" in
       podman start "$NAME" >/dev/null
     else
       podman run -d --name "$NAME" \
+        --userns=keep-id:uid=999,gid=999 \
         -p "127.0.0.1:${PORT}:3306" \
         -v "$DATA:/var/lib/mysql:Z" \
         -v "$PROJECT_ROOT/dev/mysql-init:/docker-entrypoint-initdb.d:ro,Z" \

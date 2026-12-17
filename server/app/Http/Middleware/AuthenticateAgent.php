@@ -25,7 +25,6 @@ class AuthenticateAgent
         if ($mode !== 'off' && $this->fromTrustedProxy($request)) {
             $verify = $request->headers->get('X-Client-Verify');
             $rawCert = $request->headers->get('X-Client-Cert');
-            $rawFp = $request->headers->get('X-Client-Fingerprint');
 
             if ($verify !== null && $verify !== 'NONE' && $verify !== 'SUCCESS') {
                 return response()->json(['message' => 'client certificate verification failed'], 401);
@@ -38,12 +37,6 @@ class AuthenticateAgent
                     return response()->json(['message' => 'invalid or expired client certificate'], 401);
                 }
                 $certAgent = $this->agentFromFingerprint($info['fingerprint']);
-                if (! $certAgent) {
-                    return response()->json(['message' => 'unknown or revoked client certificate'], 401);
-                }
-            } elseif ($rawFp !== null && $rawFp !== '' && $verify === 'SUCCESS') {
-                $certAttempted = true;
-                $certAgent = $this->agentFromFingerprint(strtolower($rawFp));
                 if (! $certAgent) {
                     return response()->json(['message' => 'unknown or revoked client certificate'], 401);
                 }
@@ -82,8 +75,9 @@ class AuthenticateAgent
     private function fromTrustedProxy(Request $request): bool
     {
         $trusted = (array) config('lanmon.trusted_proxies', []);
+        $remote = (string) ($request->server->get('REMOTE_ADDR') ?? '');
 
-        return in_array('*', $trusted, true) || in_array((string) $request->ip(), $trusted, true);
+        return in_array('*', $trusted, true) || in_array($remote, $trusted, true);
     }
 
     private function agentFromFingerprint(string $fingerprint): ?Agent

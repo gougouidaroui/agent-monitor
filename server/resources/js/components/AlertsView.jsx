@@ -75,17 +75,25 @@ export default function AlertsView({ onCountChange }) {
     }
 
     async function toggleRule(rule) {
-        await api(`/api/ui/rules/${rule.id}`, {
-            method: 'PATCH',
-            body: JSON.stringify({ enabled: !rule.enabled }),
-        });
-        await load();
+        try {
+            await api(`/api/ui/rules/${rule.id}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ enabled: !rule.enabled }),
+            });
+            await load();
+        } catch (err) {
+            setError(err.message);
+        }
     }
 
     async function deleteRule(rule) {
         if (!window.confirm(`Delete alert rule "${rule.name}"?`)) return;
-        await api(`/api/ui/rules/${rule.id}`, { method: 'DELETE' });
-        await load();
+        try {
+            await api(`/api/ui/rules/${rule.id}`, { method: 'DELETE' });
+            await load();
+        } catch (err) {
+            setError(err.message);
+        }
     }
 
     return (

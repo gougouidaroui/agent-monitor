@@ -47,10 +47,12 @@ class Collector:
 
         now = time.monotonic()
         net = psutil.net_io_counters()
-        dt = max(now - self._last_t, 1e-6)
-        m["net.rx_bps"] = round(max(net.bytes_recv - self._last_net.bytes_recv, 0) / dt, 1)
-        m["net.tx_bps"] = round(max(net.bytes_sent - self._last_net.bytes_sent, 0) / dt, 1)
-        self._last_net, self._last_t = net, now
+        if net is not None:
+            if self._last_net is not None:
+                dt = max(now - self._last_t, 1e-6)
+                m["net.rx_bps"] = round(max(net.bytes_recv - self._last_net.bytes_recv, 0) / dt, 1)
+                m["net.tx_bps"] = round(max(net.bytes_sent - self._last_net.bytes_sent, 0) / dt, 1)
+            self._last_net, self._last_t = net, now
 
         m["procs"] = float(len(psutil.pids()))
         m["uptime_s"] = round(time.time() - psutil.boot_time())

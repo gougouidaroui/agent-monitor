@@ -55,3 +55,21 @@ def test_resolve_config_path_respects_env(monkeypatch, tmp_path):
 
 def test_service_cli_on_non_windows():
     assert handle_cli(["status"]) == 2
+
+
+def test_config_load_handles_utf8_bom(tmp_path):
+    toml = tmp_path / "bom.toml"
+    toml.write_bytes(b'\xef\xbb\xbfserver_url = "https://monitor.lan"\ndata_dir = "data"\n')
+    cfg = Config.load(toml)
+    assert cfg.server_url == "https://monitor.lan"
+
+
+def test_collector_handles_missing_net_io_counters(monkeypatch):
+    from lanmon_agent.collectors import Collector
+    import lanmon_agent.collectors as col_mod
+
+    monkeypatch.setattr(col_mod.psutil, "net_io_counters", lambda: None)
+    c = Collector()
+    m = c.collect()
+    assert "cpu" in m
+    assert "net.rx_bps" not in m

@@ -76,4 +76,21 @@ class EnrollTest extends TestCase
         $this->assertNull(Agent::findByToken($first['agent_token']));
         $this->assertNotNull(Agent::findByToken($second['agent_token']));
     }
+
+    public function test_token_uses_rolls_back_when_csr_signing_fails(): void
+    {
+        $caDir = sys_get_temp_dir().'/lanmon_uninit_ca_'.bin2hex(random_bytes(4));
+        config()->set('lanmon.ca_dir', $caDir);
+        [$token, $plain] = EnrollmentToken::issue('rollback', hours: 1, maxUses: 1);
+
+        $this->postJson('/api/v1/enroll', [
+            'enrollment_token' => $plain,
+            'hostname' => 'ws-fail',
+            'machine_id' => 'mid-fail',
+            'csr' => '-----BEGIN CERTIFICATE REQUEST-----dummy-----END CERTIFICATE REQUEST-----',
+        ])->assertStatus(503);
+
+        $this->assertSame(0, $token->fresh()->uses);
+        $this->assertSame(0, Agent::where('machine_id', 'mid-fail')->count());
+    }
 }

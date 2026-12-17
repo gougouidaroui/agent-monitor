@@ -52,13 +52,12 @@ class CheckinLoop:
         self.now = now
         self.failures = 0
         self.clock_skew_s = 0.0
-        self.last_ok: datetime | None = None
 
     def _clamp(self, v: float) -> int:
         return int(min(max(v, self.min_interval), self.max_interval))
 
     def _backoff(self) -> float:
-        return self.rng.uniform(0, min(self.backoff_cap, self.backoff_base * 2 ** self.failures))
+        return self.rng.uniform(0, min(self.backoff_cap, self.backoff_base * (2 ** min(self.failures, 20))))
 
     def _jittered(self) -> float:
         return self.interval * self.rng.uniform(0.8, 1.2)
@@ -84,6 +83,7 @@ class CheckinLoop:
             "samples": batch,
             "results": results,
         }
+        committed = False
         try:
             try:
                 reply = self.transport.post("/api/v1/checkin", body)
@@ -102,18 +102,21 @@ class CheckinLoop:
 
             if reply.status != 200:
                 self.failures += 1
-                delay = reply.retry_after if reply.retry_after is not None else self._backoff()
+                ra = reply.retry_after
+                delay = min(max(ra, 1.0), self.backoff_cap) if ra is not None else self._backoff()
                 log.warning("check-in HTTP %s %s; retry in %.0fs", reply.status, str(reply.data)[:200], delay)
                 return delay
-        finally:
-            self.store.release_inflight(seqs)
 
-        # 200: the server committed the whole batch in one transaction
+            # 200: delete committed samples before releasing inflight so rollup cannot re-aggregate them
+            self.store.delete_samples(seqs)
+            self.store.delete_results([int(r["command_id"]) for r in results])
+            committed = True
+        finally:
+            if not committed:
+                self.store.release_inflight(seqs)
+
         self.failures = 0
-        self.last_ok = self.now()
         data = reply.data
-        self.store.delete_samples(seqs)
-        self.store.delete_results([int(r["command_id"]) for r in results])
 
         if data.get("server_time"):
             try:
@@ -134,7 +137,7 @@ class CheckinLoop:
                 log.info("received command %s (%s)", cmd["id"], cmd.get("type"))
                 self.executor.submit(cmd)
 
-        if "next_interval" in data:
+        if data.get("next_interval") is not None:
             new = self._clamp(float(data["next_interval"]))
             if new != self.interval:
                 log.info("server set check-in interval to %ss", new)

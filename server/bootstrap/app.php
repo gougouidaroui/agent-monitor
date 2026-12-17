@@ -18,6 +18,10 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // First, so every later middleware sees the inflated body
         $middleware->prepend(DecompressGzipRequest::class);
+        $trusted = array_values(array_filter(array_map('trim', explode(',', (string) env('LANMON_TRUSTED_PROXIES', '127.0.0.1,::1')))));
+        if ($trusted) {
+            $middleware->trustProxies(at: in_array('*', $trusted, true) ? '*' : $trusted);
+        }
         $middleware->alias([
             'agent' => AuthenticateAgent::class,
             'ui' => AuthenticateUi::class,

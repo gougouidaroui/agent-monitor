@@ -28,6 +28,13 @@ New-Item -ItemType Directory -Force -Path $InstallDir, $DataDir | Out-Null
 # Lock down DataDir ACL (SYSTEM and Administrators only) so identity.json and client.key stay private
 & icacls $DataDir /inheritance:r /grant:r "SYSTEM:(OI)(CI)F" "Administrators:(OI)(CI)F" | Out-Null
 
+# Stop existing service before upgrading venv binaries
+$Existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
+if ($Existing -and $Existing.Status -ne "Stopped") {
+    Stop-Service -Name $ServiceName -Force
+    $Existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15))
+}
+
 if (-not (Test-Path $VenvDir)) {
     & $PythonExe -m venv $VenvDir
 }
@@ -45,31 +52,29 @@ if (-not (Test-Path $ConfigPath)) {
         throw "-ServerUrl is required on first install."
     }
     $CaLine = if (Test-Path (Join-Path $DataDir "ca.crt")) { 'ca_file = "ca.crt"' } else { "" }
-    @"
+    $Toml = @"
 server_url = "$ServerUrl"
-enrollment_token = "$Token"
+enrollment_token = ""
 data_dir = "data"
 sample_interval = 10
 default_interval = 30
 $CaLine
 request_cert = "auto"
 log_level = "INFO"
-"@ | Set-Content -Encoding UTF8 $ConfigPath
+"@
+    [System.IO.File]::WriteAllText($ConfigPath, $Toml, [System.Text.UTF8Encoding]::new($false))
 }
 
 if ($Token -and -not (Test-Path (Join-Path $DataDir "data\identity.json"))) {
-    & $AgentExe --config $ConfigPath enroll
-    (Get-Content $ConfigPath) -replace '^enrollment_token = .*', 'enrollment_token = ""' | Set-Content -Encoding UTF8 $ConfigPath
+    $env:LANMON_ENROLLMENT_TOKEN = $Token
+    try {
+        & $AgentExe --config $ConfigPath enroll
+    } finally {
+        Remove-Item Env:LANMON_ENROLLMENT_TOKEN -ErrorAction SilentlyContinue
+    }
 }
 
 & $AgentExe --config $ConfigPath check-config
-
-# Stop existing service if upgrading
-$Existing = Get-Service -Name $ServiceName -ErrorAction SilentlyContinue
-if ($Existing -and $Existing.Status -ne "Stopped") {
-    Stop-Service -Name $ServiceName -Force
-    $Existing.WaitForStatus("Stopped", [TimeSpan]::FromSeconds(15))
-}
 
 if (-not $Existing) {
     & $VenvPy -m lanmon_agent.win_service --startup=auto install

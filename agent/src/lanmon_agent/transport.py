@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 from dataclasses import dataclass
 
 import requests
@@ -38,6 +39,9 @@ class Transport:
         if client_cert:
             self.s.cert = (client_cert, client_key) if client_key else client_cert
 
+    def close(self) -> None:
+        self.s.close()
+
     def post(self, path: str, body: dict) -> Reply:
         raw = json.dumps(body, separators=(",", ":"), default=str).encode()
         headers = {"Content-Type": "application/json"}
@@ -55,7 +59,9 @@ class Transport:
         retry_after = None
         if "Retry-After" in r.headers:
             try:
-                retry_after = float(r.headers["Retry-After"])
+                val = float(r.headers["Retry-After"])
+                if math.isfinite(val):
+                    retry_after = val
             except ValueError:
                 pass
         return Reply(r.status_code, data if isinstance(data, dict) else {"_data": data}, retry_after)

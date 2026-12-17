@@ -152,9 +152,9 @@ class PrivateCa
         }
 
         $subj = openssl_csr_get_subject($csrPem, true) ?: [];
-        $cn = (string) ($subj['CN'] ?? '');
-        if ($cn === '') {
-            throw new \InvalidArgumentException('CSR must include a Common Name (CN)');
+        $cn = $subj['CN'] ?? '';
+        if (! is_string($cn) || $cn === '') {
+            throw new \InvalidArgumentException('CSR must include a single Common Name (CN)');
         }
 
         [$caCert, $caKey, $caPem] = $this->loadCa();
@@ -325,8 +325,14 @@ CONF;
     private function writeAtomic(string $path, string $contents, int $mode): void
     {
         $tmp = $path.'.tmp.'.bin2hex(random_bytes(4));
-        file_put_contents($tmp, $contents);
-        @chmod($tmp, $mode);
+        $prev = umask(0077);
+        try {
+            touch($tmp);
+            @chmod($tmp, $mode);
+            file_put_contents($tmp, $contents);
+        } finally {
+            umask($prev);
+        }
         rename($tmp, $path);
     }
 

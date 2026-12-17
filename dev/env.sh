@@ -28,29 +28,26 @@ export COMPOSER_CACHE_DIR="$L/cache/composer"
 export npm_config_cache="$L/cache/npm"
 export npm_config_prefix="$L/npm-global"
 
-# Podman: project-local image/container storage and runtime dirs
+# Podman: keep overlay storage outside $HOME/repo so rootless subuid layers don't break `du -sh ~` or `rm -rf`
+PODMAN_ROOT="${LANMON_PODMAN_ROOT:-/var/tmp/lanmon-podman-${USER:-$(id -un)}}"
 export CONTAINERS_STORAGE_CONF="$L/containers/storage.conf"
 export CONTAINERS_CONF="$L/containers/containers.conf"
 export CONTAINERS_REGISTRIES_CONF="$PROJECT_ROOT/dev/containers/registries.conf"
-mkdir -p "$L/containers/storage" "$L/containers/run" "$L/containers/tmp" "$L/containers/volumes" "$L/containers/static" \
+mkdir -p "$L/containers" "$PODMAN_ROOT/storage" "$PODMAN_ROOT/run" "$PODMAN_ROOT/tmp" "$PODMAN_ROOT/volumes" "$PODMAN_ROOT/static" \
          "$L/cache" "$L/config" "$L/data" "$L/state" "$L/bin"
-chmod 700 "$L/containers/run"
-if [ ! -f "$CONTAINERS_STORAGE_CONF" ]; then
-  cat > "$CONTAINERS_STORAGE_CONF" <<EOF
+chmod 700 "$PODMAN_ROOT/run"
+cat > "$CONTAINERS_STORAGE_CONF" <<EOF
 [storage]
 driver = "overlay"
-graphroot = "$L/containers/storage"
-runroot = "$L/containers/run"
+graphroot = "$PODMAN_ROOT/storage"
+runroot = "$PODMAN_ROOT/run"
 EOF
-fi
-if [ ! -f "$CONTAINERS_CONF" ]; then
-  cat > "$CONTAINERS_CONF" <<EOF
+cat > "$CONTAINERS_CONF" <<EOF
 [engine]
-static_dir = "$L/containers/static"
-volume_path = "$L/containers/volumes"
-tmp_dir = "$L/containers/tmp"
+static_dir = "$PODMAN_ROOT/static"
+volume_path = "$PODMAN_ROOT/volumes"
+tmp_dir = "$PODMAN_ROOT/tmp"
 EOF
-fi
 
 export PATH="$PROJECT_ROOT/dev/bin:$L/bin:$PROJECT_ROOT/server/vendor/bin:$PATH"
-unset L
+unset L PODMAN_ROOT
