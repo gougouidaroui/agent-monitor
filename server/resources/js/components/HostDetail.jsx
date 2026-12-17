@@ -131,15 +131,6 @@ export default function HostDetail({ agentId, commandTypes, onClose, onRevoked }
         }
     }
 
-    async function loadMetrics(r = range) {
-        try {
-            const m = await api(`/api/ui/agents/${agentId}/metrics?range=${r}`);
-            setMetrics(m);
-        } catch {
-            // keep last chart on transient failure
-        }
-    }
-
     useEffect(() => {
         let active = true;
         setSelectedCmdId(null);
@@ -173,10 +164,24 @@ export default function HostDetail({ agentId, commandTypes, onClose, onRevoked }
 
     useEffect(() => {
         let active = true;
-        api(`/api/ui/agents/${agentId}/metrics?range=${range}`)
-            .then((m) => { if (active) setMetrics(m); })
-            .catch(() => {});
-        return () => { active = false; };
+
+        async function fetchMetrics() {
+            try {
+                const m = await api(`/api/ui/agents/${agentId}/metrics?range=${range}`);
+                if (!active) return;
+                setMetrics(m);
+            } catch {
+                // keep last chart on transient failure
+            }
+        }
+
+        fetchMetrics();
+        const metricsTimer = setInterval(fetchMetrics, 5000);
+
+        return () => {
+            active = false;
+            clearInterval(metricsTimer);
+        };
     }, [agentId, range]);
 
     async function runCommand(type) {

@@ -243,4 +243,48 @@ class CheckinTest extends TestCase
         $policy = app(IntervalPolicy::class);
         $this->assertSame(30, $policy->for($agent->fresh(), 0, false)); // 10 (watched) * 3
     }
+
+    public function test_reenrolled_host_preserves_new_metric_samples_and_deduplicates_retries(): void
+    {
+        $machineId = 'mid-reenroll-'.Str::random(6);
+        [, $enr1] = EnrollmentToken::issue('initial');
+        $res1 = $this->postJson('/api/v1/enroll', [
+            'enrollment_token' => $enr1,
+            'hostname' => 'node-reenroll',
+            'machine_id' => $machineId,
+        ])->assertCreated()->json();
+
+        $agent = Agent::where('uuid', $res1['agent_id'])->firstOrFail();
+
+        $this->withToken($res1['agent_token'])->postJson('/api/v1/checkin', $this->checkinPayload($agent, [
+            'samples' => [
+                ['seq' => 1, 'ts' => now()->subMinutes(10)->utc()->format('Y-m-d\TH:i:s\Z'), 'kind' => 'raw', 'm' => ['cpu' => 11.0]],
+                ['seq' => 2, 'ts' => now()->subMinutes(9)->utc()->format('Y-m-d\TH:i:s\Z'), 'kind' => 'raw', 'm' => ['cpu' => 12.0]],
+            ],
+        ]))->assertOk();
+
+        // Host is wiped/reinstalled and re-enrolls with same machine_id; local agent outbox resets seq to 1
+        [, $enr2] = EnrollmentToken::issue('reenroll');
+        $res2 = $this->postJson('/api/v1/enroll', [
+            'enrollment_token' => $enr2,
+            'hostname' => 'node-reenroll',
+            'machine_id' => $machineId,
+        ])->assertCreated()->json();
+
+        $this->assertSame($res1['agent_id'], $res2['agent_id']);
+
+        $postReenrollBody = $this->checkinPayload($agent, [
+            'samples' => [
+                ['seq' => 1, 'ts' => now()->subMinutes(2)->utc()->format('Y-m-d\TH:i:s\Z'), 'kind' => 'raw', 'm' => ['cpu' => 81.0]],
+                ['seq' => 2, 'ts' => now()->subMinute()->utc()->format('Y-m-d\TH:i:s\Z'), 'kind' => 'raw', 'm' => ['cpu' => 82.0]],
+            ],
+        ]);
+
+        $this->withToken($res2['agent_token'])->postJson('/api/v1/checkin', $postReenrollBody)->assertOk();
+        // Retrying the same post-reenroll batch must still deduplicate
+        $this->withToken($res2['agent_token'])->postJson('/api/v1/checkin', $postReenrollBody)->assertOk();
+
+        $this->assertSame(82.0, (float) $agent->fresh()->last_metrics['cpu']);
+        $this->assertSame(4, DB::table('metric_samples')->where('agent_id', $agent->id)->count());
+    }
 }

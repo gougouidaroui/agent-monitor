@@ -48,15 +48,20 @@ class Agent extends Model
         $this->events()->create(['type' => $type, 'details' => $details ?: null]);
     }
 
+    public static function watchCacheKey(int $id): string
+    {
+        return "agent:watched:{$id}";
+    }
+
     /** Called by the UI while someone is looking at this machine, so it checks in faster. */
     public function watch(): void
     {
-        Cache::put("agent:watched:{$this->id}", true, config('lanmon.watch_ttl'));
+        Cache::put(self::watchCacheKey($this->id), true, config('lanmon.watch_ttl'));
     }
 
     public function isWatched(): bool
     {
-        return Cache::has("agent:watched:{$this->id}");
+        return Cache::has(self::watchCacheKey($this->id));
     }
 
     public static function findByToken(string $plain): ?self

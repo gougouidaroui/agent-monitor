@@ -56,7 +56,11 @@ class EnrollController extends Controller
                 // Same machine enrolling again (reinstall, wiped data dir): keep its history, rotate token & certs
                 $agent = Agent::where('machine_id', $data['machine_id'])->whereNull('revoked_at')->lockForUpdate()->first();
                 if ($agent) {
-                    $agent->update($attrs + ['boot_id' => null]);
+                    $maxSeq = (int) DB::table('metric_samples')->where('agent_id', $agent->id)->max('seq');
+                    $agent->update($attrs + [
+                        'boot_id' => null,
+                        'seq_offset' => max((int) $agent->seq_offset, $maxSeq),
+                    ]);
                     $agent->certificates()->whereNull('revoked_at')->update(['revoked_at' => now()]);
                     $agent->logEvent('re-enrolled', ['hostname' => $agent->hostname]);
                 } else {

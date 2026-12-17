@@ -33,7 +33,7 @@ class AgentsUiController extends Controller
             ->with(['certificates' => fn ($c) => $c->whereNull('revoked_at')->latest('expires_at')->limit(1)])
             ->get();
 
-        $watchKeys = $rows->map(fn (Agent $a) => "watch:agent:{$a->id}")->all();
+        $watchKeys = $rows->map(fn (Agent $a) => Agent::watchCacheKey($a->id))->all();
         $watched = $watchKeys ? Cache::many($watchKeys) : [];
 
         $agents = $rows->map(fn (Agent $a) => [
@@ -53,7 +53,7 @@ class AgentsUiController extends Controller
                 'last_metrics_at' => $a->last_metrics_at?->toIso8601ZuluString(),
                 'last_seen_at' => $a->last_seen_at?->toIso8601ZuluString(),
                 'firing_alerts_count' => $a->firing_alerts_count,
-                'watched' => ! empty($watched["watch:agent:{$a->id}"]),
+                'watched' => ! empty($watched[Agent::watchCacheKey($a->id)]),
                 'cert_expires_at' => $a->certificates->first()?->expires_at?->toIso8601ZuluString(),
             ]);
 

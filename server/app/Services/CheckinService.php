@@ -105,7 +105,7 @@ class CheckinService
             } else {
                 $raw[] = [
                     'agent_id' => $agent->id,
-                    'seq' => (int) $s['seq'],
+                    'seq' => (int) $agent->seq_offset + (int) $s['seq'],
                     'ts' => $ts->format('Y-m-d H:i:s'),
                     'metrics' => json_encode((object) $m),
                 ];

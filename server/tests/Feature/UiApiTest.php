@@ -45,16 +45,22 @@ class UiApiTest extends TestCase
             ->assertOk()
             ->assertJsonPath('summary.total', 1)
             ->assertJsonPath('summary.online', 1)
-            ->assertJsonPath('agents.0.hostname', 'ws-lab-01');
+            ->assertJsonPath('agents.0.hostname', 'ws-lab-01')
+            ->assertJsonPath('agents.0.watched', false);
 
         $this->postJson("/api/ui/agents/{$agent->id}/watch")
             ->assertOk()
             ->assertJsonPath('watched', true);
         $this->assertTrue($agent->isWatched());
 
+        $this->getJson('/api/ui/agents')
+            ->assertOk()
+            ->assertJsonPath('agents.0.watched', true);
+
         $this->getJson("/api/ui/agents/{$agent->id}")
             ->assertOk()
-            ->assertJsonPath('agent.hostname', 'ws-lab-01');
+            ->assertJsonPath('agent.hostname', 'ws-lab-01')
+            ->assertJsonPath('agent.watched', true);
 
         $this->getJson("/api/ui/agents/{$agent->id}/metrics?range=1h")
             ->assertOk()
